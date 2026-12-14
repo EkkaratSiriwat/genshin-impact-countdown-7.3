@@ -39,6 +39,28 @@
     :root[data-startup-locked] body > :is(.site-language, .scene, #successors) {
       pointer-events: none;
     }
+    :root[data-countdown-test] {
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+    :root[data-countdown-test] body > :not(.scene):not(.countdown-finale) {
+      display: none !important;
+    }
+    :root[data-countdown-test] .scene > :not(.plate):not(.motion):not(.region-snow):not(.countdown-horizon):not(.heavenly-light):not(.nod-rim):not(.region-stars):not(.clock) {
+      display: none !important;
+    }
+    :root[data-countdown-test] .clock .units,
+    :root[data-countdown-test] .clock-date,
+    :root[data-countdown-test] .clock-toggle {
+      display: none !important;
+    }
+    :root[data-countdown-test] .clock {
+      z-index: 3;
+    }
+    :root[data-countdown-test] .region-stars {
+      display: block !important;
+      pointer-events: none;
+    }
     .scene {
       --plate-width: clamp(100vw, 159svh, 235vw);
       --timer-width: calc(var(--plate-width) * .30);
@@ -157,6 +179,13 @@
       left: max(.75rem, env(safe-area-inset-left));
       max-width: calc(100% - 10rem);
       padding-inline: .5rem !important;
+      font-size: .82rem !important;
+    }
+    .countdown-finale-test {
+      left: max(.75rem, env(safe-area-inset-left));
+      top: calc(max(.75rem, env(safe-area-inset-top)) + 3.1rem);
+      width: auto;
+      padding-inline: .65rem;
       font-size: .82rem !important;
     }
     .nod-rim {
@@ -597,6 +626,23 @@
       transform: translate(-50%, -58%);
       width: var(--timer-width);
     }
+    .finale-message {
+      position: absolute;
+      z-index: 12;
+      top: 50%;
+      left: 50%;
+      width: min(92vw, 1000px);
+      transform: translate(-50%, -58%);
+      color: #f4f1fc;
+      font-weight: 700;
+      line-height: 1.12;
+      text-align: center;
+      text-shadow: 0 0 10px #e3dcffb8, 0 0 30px #b8a8ff75;
+      pointer-events: none;
+    }
+    .finale-message[hidden] { display: none; }
+    .scene.show-final-message .clock-countdown { visibility: hidden; }
+    .scene.show-final-message .digit-trails { opacity: 0; }
     .clock[data-show-date] .clock-countdown { visibility: hidden; }
     .clock-date {
       position: absolute;
@@ -1120,6 +1166,31 @@
     }
     .opening-sequence.is-ending { opacity: 0; }
     .opening-sequence[controls] { pointer-events: auto; }
+    .countdown-finale {
+      position: fixed;
+      inset: 0;
+      z-index: 19;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #08090f;
+      opacity: 1;
+      pointer-events: none;
+      transition: none;
+    }
+    .countdown-finale[hidden] { display: none; }
+    .scene.is-countdown-ending {
+      opacity: 0;
+      transition: none;
+    }
+    .scene.is-finale-returning {
+      opacity: 0;
+      transition: opacity 2s ease-in;
+    }
+    .scene.is-finale-returning.is-finale-visible { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) {
+      .scene.is-finale-returning { transition: none; }
+    }
     .opening-actions:not([hidden]) {
       position: fixed;
       z-index: 21;
@@ -2218,6 +2289,7 @@
     </button>
   </div>
   <video class="opening-sequence" data-src="assets/pv-72-opening-v4.mp4" preload="none" playsinline aria-hidden="true" hidden></video>
+  <video class="countdown-finale" data-src="assets/End_Countdown.mp4" preload="none" playsinline aria-hidden="true" hidden></video>
   <div class="opening-actions" hidden>
     <button type="button" data-intro-play>เล่น Intro พร้อมเสียง</button>
     <button type="button" data-intro-skip>ข้าม Intro</button>
@@ -2324,6 +2396,7 @@
       <button class="clock-toggle" type="button" aria-label="Show update date" aria-pressed="false"
         aria-controls="clock-countdown clock-date" title="Show update date" hidden></button>
     </div>
+    <div class="finale-message" role="status" aria-live="assertive" hidden></div>
     <div class="sr-only" role="status" id="announcement"></div>
     <noscript>เปิด JavaScript เพื่อดูเวลานับถอยหลัง</noscript>
     <footer>
@@ -2427,6 +2500,14 @@
     metallic.addColorStop(1, "#f7f5fb");
     let pendingTick;
     let previousDisplay;
+    let testRemainingSeconds;
+    let testAnimationFrame;
+    let testStartedAt;
+    let testTwoAt;
+    let testCodeBuffer = '';
+    let testCodeTimer;
+    let finaleCountdownActive = false;
+    let finaleCountdownStartedAt;
     let clockEntrance;
     const startupRoot = document.documentElement;
     const startupEvents = new AbortController();
@@ -2467,6 +2548,7 @@
     const digitFadeDuration = 300;
 
     function remainingSeconds(now) {
+      if (testRemainingSeconds !== undefined) return testRemainingSeconds;
       return Math.max(0, Math.ceil((deadline - now) / 1000));
     }
 
@@ -2738,15 +2820,201 @@
         previousDisplay = display;
       }
       if (now >= deadline) {
+        // If the deadline has passed while the intro or countdown entrance is
+        // still on screen, wait until startup unlocks before starting the finale.
+        if (startupRoot.hasAttribute('data-startup-locked') ||
+            (opening && !opening.hidden) || clockEntrance) {
+          pendingTick = setTimeout(tick, 250);
+          return;
+        }
+        if (finaleCompleted) return;
         const message = siteText("การรีเซ็ต Teyvat เริ่มต้นแล้ว");
         if (heading.textContent !== message) {
           heading.textContent = message;
           heading.lang = document.documentElement.lang;
           announcement.textContent = message;
         }
+        playCountdownFinale();
         return;
       }
-      pendingTick = setTimeout(tick, ((deadline - now - 1) % 1000) + 1);
+      pendingTick = setTimeout(tick,
+        testRemainingSeconds === undefined ? ((deadline - now - 1) % 1000) + 1 : 1000);
+    }
+    const testIsLocalPreview = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+    const finaleVideo = document.querySelector('.countdown-finale');
+    let finaleTestButton;
+    if (testIsLocalPreview) {
+      finaleTestButton = document.createElement('button');
+      finaleTestButton.className = 'top-control countdown-finale-test';
+      finaleTestButton.type = 'button';
+      finaleTestButton.setAttribute('aria-label', 'ทดสอบวิดีโอเมื่อเวลาถึงศูนย์');
+      finaleTestButton.textContent = siteFormat('ทดสอบจบการนับ', 'Test countdown finale');
+      document.body.append(finaleTestButton);
+    }
+    const finaleMessage = document.querySelector('.finale-message');
+    const originalHeadingText = heading.textContent;
+    const originalAnnouncementText = announcement.textContent;
+    let finaleStarted = false;
+    let finaleCompleted = false;
+    let finaleMessageTimeout;
+    let musicPausedForFinaleTest = false;
+    function pauseMusicForFinaleTest() {
+      musicPausedForFinaleTest = !music.paused;
+      if (musicPausedForFinaleTest) music.pause();
+    }
+    function restoreMusicAfterFinaleTest() {
+      if (!musicPausedForFinaleTest) return;
+      musicPausedForFinaleTest = false;
+      playMusic();
+    }
+    function playCountdownFinale() {
+      if (finaleStarted) return;
+      finaleStarted = true;
+      if (finaleTestButton) finaleTestButton.disabled = true;
+      finaleVideo.src = finaleVideo.dataset.src;
+      finaleVideo.load();
+      const restoreCountdown = () => {
+        finaleVideo.hidden = true;
+        scene.classList.remove('is-countdown-ending');
+        document.documentElement.removeAttribute('data-countdown-test');
+        finaleStarted = false;
+        if (finaleTestButton) finaleTestButton.disabled = false;
+        restoreMusicAfterFinaleTest();
+      };
+      const showFinale = () => {
+        finaleVideo.removeEventListener('loadeddata', showFinale);
+        scene.classList.add('is-countdown-ending');
+        finaleVideo.hidden = false;
+        finaleVideo.play().catch(error => {
+          if (error.name !== 'NotAllowedError') {
+            restoreCountdown();
+            return;
+          }
+          // Keep the finale visible when autoplay audio is blocked. A later
+          // deliberate interaction can enable its soundtrack.
+          finaleVideo.muted = true;
+          finaleVideo.play().then(() => {
+            const enableFinaleSound = () => {
+              if (!finaleVideo.hidden && !finaleVideo.paused && !finaleVideo.ended) {
+                finaleVideo.muted = false;
+              }
+            };
+            window.addEventListener('pointerdown', enableFinaleSound, {once:true});
+            window.addEventListener('keydown', enableFinaleSound, {once:true});
+          }).catch(restoreCountdown);
+        });
+      };
+      if (finaleVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) showFinale();
+      else finaleVideo.addEventListener('loadeddata', showFinale, {once:true});
+    }
+    finaleVideo.addEventListener('ended', () => {
+      restoreMusicAfterFinaleTest();
+      finaleCompleted = true;
+      finaleVideo.hidden = true;
+      scene.classList.remove('is-countdown-ending');
+      scene.classList.add('is-finale-returning');
+      scene.getBoundingClientRect();
+      requestAnimationFrame(() => scene.classList.add('is-finale-visible'));
+      scene.classList.add('show-final-message');
+      document.documentElement.removeAttribute('data-countdown-test');
+      heading.textContent = originalHeadingText;
+      announcement.textContent = originalAnnouncementText;
+      finaleMessage.textContent = siteText(
+        'การกวาดล้าง Teyvat เริ่มขึ้นแล้ว!',
+        'The purge of Teyvat has begun!'
+      );
+      finaleMessage.lang = document.documentElement.lang;
+      const digitHeight = timer.getBoundingClientRect().height * .78;
+      finaleMessage.style.fontSize = `${digitHeight}px`;
+      finaleMessage.hidden = false;
+      if (testRemainingSeconds !== undefined) stopCountdownTest();
+      clearTimeout(finaleMessageTimeout);
+      finaleMessageTimeout = setTimeout(() => {
+        finaleMessage.hidden = true;
+        scene.classList.remove('show-final-message');
+        scene.classList.remove('is-finale-returning', 'is-finale-visible');
+        tick();
+      }, 5000);
+    });
+    function startFinaleTest() {
+      if (finaleStarted || finaleCountdownActive) return;
+      finaleCountdownActive = true;
+      finaleCountdownStartedAt = performance.now();
+      pauseMusicForFinaleTest();
+      clearTimeout(pendingTick);
+      document.documentElement.setAttribute('data-countdown-test', '');
+      const step = now => {
+        if (!finaleCountdownActive) return;
+        testRemainingSeconds = Math.max(0, Math.ceil(5 - (now - finaleCountdownStartedAt) / 1000));
+        previousDisplay = undefined;
+        tick();
+        if (testRemainingSeconds === 0) {
+          finaleCountdownActive = false;
+          finaleCountdownStartedAt = undefined;
+          playCountdownFinale();
+          return;
+        }
+        testAnimationFrame = requestAnimationFrame(step);
+      };
+      step(performance.now());
+    }
+    if (finaleTestButton) finaleTestButton.addEventListener('click', startFinaleTest);
+    function stopCountdownTest() {
+      clearTimeout(testAnimationFrame);
+      testAnimationFrame = undefined;
+      testStartedAt = testTwoAt = undefined;
+      testRemainingSeconds = undefined;
+      document.documentElement.removeAttribute('data-countdown-test');
+      previousDisplay = undefined;
+      digitFade = undefined;
+      dayTransition = undefined;
+      tick();
+    }
+    function advanceCountdownTest(now) {
+      if (testRemainingSeconds === undefined) return;
+      const elapsed = now - testStartedAt;
+      if (elapsed < 300) {
+        testRemainingSeconds = 42 * 86400;
+      } else if (elapsed < 2050) {
+        const progress = Math.min(1, (elapsed - 300) / 1750);
+        testRemainingSeconds = Math.max(2 * 86400,
+          Math.ceil(42 * 86400 - progress * 40 * 86400));
+      } else {
+        if (testTwoAt === undefined) testTwoAt = now;
+        testRemainingSeconds = Math.max(0, 2 * 86400 - Math.floor((now - testTwoAt) / 1000));
+        if (now - testTwoAt >= 5000) {
+          stopCountdownTest();
+          return;
+        }
+      }
+      tick();
+      testAnimationFrame = setTimeout(() => advanceCountdownTest(performance.now()), 50);
+    }
+    function startCountdownTest() {
+      if (testRemainingSeconds !== undefined) return;
+      clearTimeout(pendingTick);
+      testRemainingSeconds = 42 * 86400;
+      testStartedAt = performance.now();
+      document.documentElement.setAttribute('data-countdown-test', '');
+      previousDisplay = undefined;
+      tick();
+      testAnimationFrame = setTimeout(() => advanceCountdownTest(performance.now()), 50);
+    }
+    if (testIsLocalPreview) {
+      document.addEventListener('keydown', event => {
+        if (testRemainingSeconds !== undefined || event.ctrlKey || event.altKey || event.metaKey) return;
+        if (!/^[0-9]$/.test(event.key)) return;
+        const target = event.target;
+        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
+        testCodeBuffer = `${testCodeBuffer}${event.key}`.slice(-3);
+        clearTimeout(testCodeTimer);
+        testCodeTimer = setTimeout(() => { testCodeBuffer = ''; }, 1500);
+        if (testCodeBuffer === '005') {
+          testCodeBuffer = '';
+          clearTimeout(testCodeTimer);
+          startCountdownTest();
+        }
+      });
     }
     const clockUnits = document.querySelectorAll('.units [data-unit-en]');
     function updateClockUnits() {
@@ -2767,7 +3035,7 @@
     const mobileEffects = compactCountdown.matches || matchMedia('(hover: none) and (pointer: coarse)').matches;
     scene.classList.toggle('mobile-effects', mobileEffects);
     const horizonPreview = scene.querySelector(".horizon-preview");
-    horizonPreview.hidden = !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+    horizonPreview.hidden = true;
     let horizonRays;
     const rayMotionPreference = matchMedia("(prefers-reduced-motion: reduce)");
     function prepareHorizonLights() {
